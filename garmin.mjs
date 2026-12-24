@@ -316,7 +316,7 @@ async function fetchDay(k, name) {
 }
 
 function typeName(k, name) {
-  return ({ gravel_cycling: 'Gravel', indoor_cycling: 'Rulli', virtual_ride: 'Rulli', road_biking: 'Bici', cycling: 'Bici', mountain_biking: 'MTB', walking: 'Camminata', casual_walking: 'Camminata', hiking: 'Escursione', running: 'Corsa', trail_running: 'Corsa', strength_training: 'Forza', yoga: 'Yoga' })[k]
+  return ({ gravel_cycling: 'Gravel', indoor_cycling: 'Rulli', virtual_ride: 'Rulli', road_biking: 'Bici', cycling: 'Bici', mountain_biking: 'MTB', e_bike_mountain: 'MTB', downhill_biking: 'MTB', e_bike_fitness: 'Bici', cyclocross: 'Gravel', track_cycling: 'Bici', recumbent_cycling: 'Bici', walking: 'Camminata', casual_walking: 'Camminata', hiking: 'Escursione', running: 'Corsa', trail_running: 'Corsa', strength_training: 'Forza', yoga: 'Yoga' })[k]
     || name || k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 function parseActivity(a) {

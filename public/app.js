@@ -92,6 +92,8 @@ async function loadData({ quiet = false } = {}) {
     const d = await getJSON('api/garmin.json?t=' + Date.now());   // evita la copia di 10 minuti di GitHub Pages
     const changed = !DATA || d.updated !== DATA.updated;
     DATA = d;
+    // uscite in bici con un tipo che non conosco (es. eMTB, dove Garmin lascia il nome): contano tra i km in bici
+    for (const a of DATA.activities) if (C.isRide(a) && !DEF_GROUPS[0].types.includes(a.type)) { a.garminName = a.garminName || a.type; a.type = /mtb|mountain|sterrat/i.test(a.type) ? 'MTB' : 'Bici'; }
     if (U.goal) {
       const extra = C.registerUnplanned(U.goal, DATA.activities);
       const msg = C.updateProgression(U.goal, DATA.days, DATA.activities, U.checkIns, C.today(), U.sports);
