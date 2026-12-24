@@ -8,6 +8,7 @@ import { ROOT, decrypt, exchangeTicket, loginGarmin, loginMyWhoosh, doAction } f
 
 const out = esito => {
   fs.writeFileSync(path.join(ROOT, 'data', 'esito.json'), JSON.stringify({ ...esito, at: Date.now() }));
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `ok=${!!esito.ok}\n`);
   console.log(`Collegamento ${esito.tipo || '?'}: ${esito.ok ? 'riuscito' : 'non riuscito'}`);
 };
 

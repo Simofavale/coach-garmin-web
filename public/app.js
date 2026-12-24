@@ -29,7 +29,9 @@ const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 async function getJSON(url) {
   const r = await fetch(url, { cache: 'no-store' });
   if (!r.ok) throw new Error('HTTP ' + r.status);
-  const j = await r.json();
+  return openJSON(await r.json());
+}
+async function openJSON(j) {
   if (!j || !j.enc) return j;
   const k = getKey(); if (!k) throw new Locked();
   try {
@@ -63,7 +65,7 @@ U.aiRuns = U.aiRuns || {};
 U.sports = U.sports || {};   // sport scelto giorno per giorno: 'run' o 'bike'
 const GKEY = 'coachgarmin:gemini';
 const geminiKey = () => store.get(GKEY, '') || DATA?.geminiKey || '';
-let MWLIST = null, MWSTATE = '';   // allenamenti salvati su MyWhoosh (letti all'apertura)
+let MWLIST = store.get('coachgarmin:mwlist', null), MWSTATE = '';   // allenamenti salvati su MyWhoosh (letti all'apertura)
 const saveU = () => store.set(UKEY, U);
 let DATA = null, DIET = D.load(), weekOffset = 0, dietCat = 'carbo', loading = false;
 /** FTP in uso: a mano, MyWhoosh, Garmin, oppure automatica (MyWhoosh se c'è, misurata sui rulli). */
@@ -86,14 +88,27 @@ const hhmm = ms => new Date(ms).toLocaleTimeString('it-IT', { hour: '2-digit', m
 const durata = m => (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`);
 
 // ---------- dati ----------
+/** All'apertura mostra subito gli ultimi dati salvati dal service worker, mentre arrivano quelli nuovi. */
+async function showSaved() {
+  try {
+    const r = await caches.match(new URL('api/garmin.json', location.href.split(/[?#]/)[0]).pathname, { ignoreVary: true });
+    if (!r) return;
+    const d = await openJSON(await r.json());
+    if (!DATA && d?.days?.length) { DATA = fixTypes(d); route(); setSpin(loading); }
+  } catch { }
+}
+/** Uscite in bici con un tipo che non conosco (es. eMTB, dove Garmin lascia il nome): contano tra i km in bici. */
+function fixTypes(d) {
+  for (const a of d.activities || []) if (C.isRide(a) && !DEF_GROUPS[0].types.includes(a.type)) { a.garminName = a.garminName || a.type; a.type = /mtb|mountain|sterrat/i.test(a.type) ? 'MTB' : 'Bici'; }
+  return d;
+}
+let fresh = false;   // true quando i dati vengono dalla rete e non dalla copia salvata
 async function loadData({ quiet = false } = {}) {
   if (loading) return; loading = true; setSpin(true);
   try {
     const d = await getJSON('api/garmin.json?t=' + Date.now());   // evita la copia di 10 minuti di GitHub Pages
     const changed = !DATA || d.updated !== DATA.updated;
-    DATA = d;
-    // uscite in bici con un tipo che non conosco (es. eMTB, dove Garmin lascia il nome): contano tra i km in bici
-    for (const a of DATA.activities) if (C.isRide(a) && !DEF_GROUPS[0].types.includes(a.type)) { a.garminName = a.garminName || a.type; a.type = /mtb|mountain|sterrat/i.test(a.type) ? 'MTB' : 'Bici'; }
+    DATA = fixTypes(d);
     if (U.goal) {
       const extra = C.registerUnplanned(U.goal, DATA.activities);
       const msg = C.updateProgression(U.goal, DATA.days, DATA.activities, U.checkIns, C.today(), U.sports);
@@ -102,7 +117,8 @@ async function loadData({ quiet = false } = {}) {
     // non ridisegna mentre stai scrivendo in un campo (altrimenti quello che incolli sparisce)
     const typing = document.activeElement?.matches?.('#view input, #view textarea');
     if ((changed || !quiet) && !typing) route();
-    if (MW.account(DATA) && !MWLIST) loadMyWhoosh();
+    if (MW.account(DATA) && (!MWLIST || !fresh)) loadMyWhoosh();
+    fresh = true;
   } catch (e) {
     if (e instanceof Locked) return showLocked();
     if (!DATA) $('#view').innerHTML = `<div class="empty">${ic('warning')}<h3>Dati non raggiungibili</h3><p>${esc(e.message)}. Controlla la connessione e riprova.</p><button class="btn" style="max-width:300px" data-act="reload">Riprova</button></div>`;
@@ -132,14 +148,14 @@ async function refreshNow() {
   runOnGitHub(null, 'Aggiorno da Garmin', v => v.updated > before, async () => { await loadData(); toast('Dati Garmin aggiornati adesso'); }, () => refreshNow());
 }
 /** Avvia il workflow su GitHub (con una richiesta cifrata, se c'è) e aspetta che `done(version)` sia vero. */
-async function runOnGitHub(richiesta, label, done, onDone, retry) {
+async function runOnGitHub(richiesta, label, done, onDone, retry, quick = null) {
   const r = repoInfo();
   if (!r) return toast('Funziona solo dal sito pubblicato (link privato).');
   if (!ghToken()) return openGhSetup(retry);
   try {
     const res = await fetch(`https://api.github.com/repos/${r.owner}/${r.repo}/actions/workflows/aggiorna.yml/dispatches`, {
       method: 'POST', headers: { Authorization: 'Bearer ' + ghToken(), Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ref: 'main', ...(richiesta ? { inputs: { richiesta } } : {}) }),
+      body: JSON.stringify({ ref: 'main', ...(richiesta ? { inputs: { richiesta, id: quick?.id || '' } } : {}) }),
     });
     if (res.status === 401 || res.status === 403 || res.status === 404) { store.set(GH_KEY, ''); toast('Autorizzazione GitHub non valida: ricollegala', 5000); return openGhSetup(retry); }
     if (!res.ok) throw new Error('GitHub ha risposto ' + res.status);
@@ -147,15 +163,24 @@ async function runOnGitHub(richiesta, label, done, onDone, retry) {
   toast(richiesta ? 'Richiesta inviata a GitHub' : 'Aggiornamento avviato', 3000);
   // aspetta il risultato (di solito 1–2 minuti) mostrando il tempo che passa
   const t0 = Date.now();
+  let runId = null, told = false, over = false;
   refreshing = setInterval(async () => {
     const sec = Math.round((Date.now() - t0) / 1000);
-    toast(`${label}… ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`, 12e3);
-    setSpin(true);
+    if (!told) { toast(`${label}… ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`, 12e3); setSpin(true); }
+    if (quick && !told) {   // conferma appena l'invio è riuscito, senza aspettare la pubblicazione del sito
+      try {
+        const gh = async p => (await fetch(`https://api.github.com/repos/${r.owner}/${r.repo}/actions/${p}`, { cache: 'no-store', headers: { Authorization: 'Bearer ' + ghToken(), Accept: 'application/vnd.github+json' } })).json();
+        runId = runId || (await gh('workflows/aggiorna.yml/runs?event=workflow_dispatch&per_page=8')).workflow_runs?.find(x => (x.display_title || '').includes(quick.id))?.id;
+        const steps = runId ? (await gh(`runs/${runId}/jobs`)).jobs?.flatMap(j => j.steps || []) || [] : [];
+        if (!told && steps.some(x => x.name === 'Richiesta riuscita' && x.conclusion === 'success')) { told = true; setSpin(false); quick.ok(); }
+      } catch { }
+    }
     let v = null;
     try { v = await (await fetch('api/version.json?t=' + Date.now(), { cache: 'no-store' })).json(); } catch { }
-    if (v && done(v)) { clearInterval(refreshing); refreshing = null; await onDone(); }
-    else if (sec > 300) { clearInterval(refreshing); refreshing = null; setSpin(false); toast('Ci sta mettendo più del solito: il risultato arriverà da solo fra poco.', 5000); }
-  }, 4000);
+    if (over) return;
+    if (v && done(v)) { over = true; clearInterval(refreshing); refreshing = null; await onDone(told); }
+    else if (sec > 300) { over = true; clearInterval(refreshing); refreshing = null; setSpin(false); if (!told) toast('Ci sta mettendo più del solito: il risultato arriverà da solo fra poco.', 5000); }
+  }, 3000);
 }
 /** Cifra la richiesta con la chiave del link privato: solo GitHub (che ha la stessa chiave segreta) la può leggere. */
 async function encryptRequest(obj) {
@@ -172,13 +197,16 @@ async function sendLink(obj, label) {
   let richiesta;
   try { richiesta = await encryptRequest({ ...obj, id, at: Date.now() }); } catch (e) { return toast(e.message, 5000); }
   closeSheet();
-  runOnGitHub(richiesta, label, v => v.esito === id, async () => {
+  runOnGitHub(richiesta, label, v => v.esito === id, async told => {
     await loadData();
     const e = DATA.esito;
-    if (e?.ok) { toast(e.msg, 6000); if (obj.tipo === 'mywhoosh') { MWLIST = null; loadMyWhoosh(); } }
+    if (e?.ok) { if (!told) toast(e.msg, 6000); if (obj.tipo === 'mywhoosh') { MWLIST = null; loadMyWhoosh(); } }
     else if (obj.tipo === 'azione') sheet('Modifica non riuscita', `<div class="banner">${esc(e?.msg || 'Errore sconosciuto.')}</div>`);
     else sheet('Collegamento non riuscito', `<div class="banner">${esc(e?.msg || 'Errore sconosciuto.')}</div><button class="btn" data-act="${obj.tipo === 'garmin' ? 'linkgarmin' : 'linkmw'}">Riprova</button>`);
-  }, () => sendLink(obj, label));
+  }, () => sendLink(obj, label), obj.tipo !== 'azione' ? null : { id, ok: () => {
+    if (obj.azione === 'corse') { store.set('coachgarmin:corsainviata', { sig: obj.runs[obj.today]?.sig, at: Date.now() }); route(); }
+    toast(obj.azione === 'corse' ? 'Fatto: corsa inviata all\'orologio' : 'Fatto', 5000);
+  } });
 }
 function openLinkGarmin() {
   sheet('Collega Garmin', `<section class="card"><div class="sub">Scrivi email e password del tuo account <b>Garmin Connect</b>. Partono cifrate, servono una volta sola per entrare e <b>non vengono salvate</b>: si conserva solo il codice di accesso, cifrato.</div>
@@ -1160,7 +1188,7 @@ function openInfo(id) {
 async function loadMyWhoosh() {
   const acc = MW.account(DATA);
   if (!acc || acc.expired) return;
-  try { MWLIST = await MW.saved(acc); MWSTATE = ''; } catch (e) { MWSTATE = e.message; }
+  try { MWLIST = await MW.saved(acc); MWSTATE = ''; store.set('coachgarmin:mwlist', MWLIST); } catch (e) { MWSTATE = e.message; }
   route();
 }
 /** Il pulsante di invio nella scheda Allenamento: corsa → orologio, rulli → MyWhoosh. */
@@ -1168,7 +1196,8 @@ function sendBox(w, steps) {
   const done = (t, sub) => `<div class="sent">${ic('checkmark-circle')}<div><b>${esc(t)}</b><div class="tiny">${esc(sub)}</div></div></div>`;
   if (w.sport === 'run') {
     const k = C.today(), want = wantedRuns()[k], there = DATA.runWorkouts?.[k];
-    if (want && there?.sig === want.sig) return done("Corsa già inviata all'orologio", "Sull'orologio: Allenamento › I miei allenamenti");
+    const sent = store.get('coachgarmin:corsainviata', null);   // inviata da poco: i dati del sito arrivano dopo
+    if (want && (there?.sig === want.sig || (sent?.sig === want.sig && sent.at > (DATA.updated || 0)))) return done("Corsa già inviata all'orologio", "Sull'orologio: Allenamento › I miei allenamenti");
     return `<button class="btn" data-act="sendruns">${ic('walk')}Invia corsa all'orologio</button>`;
   }
   const btn = (act, label, dis = '') => `<button class="btn mw" data-act="${act}" ${dis}>${ic('bicycle')}${label}</button>`;
@@ -1188,7 +1217,9 @@ async function mwUpload() {
   MWBUSY = true; route(); toast('Invio a MyWhoosh…');
   try {
     await MW.uploadToday(MW.account(DATA), sug, [w.why, ...(adj?.why || [])].filter(Boolean).join(' '), w.intensity, ftp(), MWLIST || []);
-    MWSTATE = ''; await new Promise(r => setTimeout(r, 1500)); MWBUSY = false; await loadMyWhoosh(); toast('Inviato a MyWhoosh: Allenamenti › I miei allenamenti');
+    // il server ha accettato: lo segno subito e rileggo l'elenco con calma
+    MWSTATE = ''; MWBUSY = false; MWLIST = [...(MWLIST || []).filter(x => !x.name.startsWith(MW.PREFIX)), { id: 'nuovo', name: sug.name, minutes: sug.minutes }]; route();
+    setTimeout(loadMyWhoosh, 4000); toast('Inviato a MyWhoosh: Allenamenti › I miei allenamenti');
   } catch (e) { MWBUSY = false; MWSTATE = e.message; route(); toast('Invio non riuscito'); }
 }
 async function mwLibrary() {
@@ -1321,4 +1352,5 @@ document.addEventListener('click', async e => {
 try { screen.orientation?.lock?.('portrait').catch(() => { }); } catch { }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#/oggi');
+showSaved();
 loadData();

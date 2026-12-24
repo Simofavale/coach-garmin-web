@@ -1,4 +1,6 @@
 name: Aggiorna dati Garmin
+# il numero della richiesta (casuale) serve alla web app per riconoscere il suo giro e vedere subito l'esito
+run-name: ${{ inputs.id && format('Richiesta {0}', inputs.id) || '' }}
 
 on:
   # Come Rassegna: l'orario programmato di GitHub è inaffidabile, resta solo come riserva.
@@ -9,6 +11,10 @@ on:
     inputs:
       richiesta:
         description: "Collegamento chiesto dalla web app (cifrato)"
+        required: false
+        default: ""
+      id:
+        description: "Numero casuale della richiesta"
         required: false
         default: ""
   push:
@@ -28,6 +34,9 @@ jobs:
     concurrency:
       group: coach-build
       cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     env:
       TZ: Europe/Rome
     steps:
@@ -35,10 +44,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
 
       # storico Garmin (cifrato) tra un giro e l'altro: si scaricano solo i giorni nuovi
       - name: Ripristina storico
@@ -52,12 +57,18 @@ jobs:
 
       # collegamento di Garmin o MyWhoosh chiesto dalla web app (testo cifrato: niente in chiaro nel registro)
       - name: Collega account
+        id: collega
         if: ${{ inputs.richiesta != '' && inputs.richiesta != null }}
         run: node collega-web.mjs
         env:
           RICHIESTA: ${{ inputs.richiesta }}
           DATA_KEY: ${{ secrets.DATA_KEY }}
           TOKEN_KEY: ${{ secrets.TOKEN_KEY }}
+
+      # segnale per la web app: se questo passaggio è verde la richiesta è andata a buon fine (senza aspettare il sito)
+      - name: Richiesta riuscita
+        if: ${{ steps.collega.outputs.ok == 'true' }}
+        run: echo ok
 
       - name: Scarica da Garmin e genera il sito
         run: node server.mjs --build _site
@@ -86,43 +97,17 @@ jobs:
             git push origin HEAD:main
           fi
 
-      # il sito pronto passa al job che lo pubblica su Pages
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sito
-          path: _site
-          include-hidden-files: true
-          retention-days: 1
-
-  pagine:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: sito
-          path: _site
+      # un solo job fa tutto: prima erano tre e si perdeva mezzo minuto ad aspettare i server
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
-
-  deploy:
-    needs: pagine
-    runs-on: ubuntu-latest
-    concurrency:
-      group: coach-deploy
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
 
   # Catena: aspetta ~13 minuti e fa partire il prossimo aggiornamento (anche se questo giro è fallito).
   # Se nel frattempo è partito un giro più recente, lascia proseguire quello.
   prossimo:
-    needs: [build, pagine, deploy]
+    needs: [build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20

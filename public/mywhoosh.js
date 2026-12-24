@@ -76,7 +76,7 @@ export function suggestion(w, steps, list) {
 /** Carica l'allenamento su misura di oggi, togliendo i "CG" dei giorni prima. */
 export async function uploadToday(acc, sug, why, intensity, ftp, list) {
   if (list.some(s => s.name === sug.name)) return 'già';
-  for (const old of list.filter(s => s.name.startsWith(PREFIX))) await del(acc, old.id);
+  for (const old of list.filter(s => s.name.startsWith(PREFIX) && s.id !== 'nuovo')) await del(acc, old.id).catch(() => { });   // forse già tolto
   await upload(acc, sug.name, why, intensity, sug.steps, ftp);
   return 'ok';
 }
