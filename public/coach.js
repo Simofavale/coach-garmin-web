@@ -500,7 +500,7 @@ export function practical(w) {
   return out;
 }
 export const runPractical = () => [
-  "Sull'orologio: Allenamento → I miei allenamenti, dopo aver toccato \"Manda la corsa all'orologio\". Altrimenti segui i tempi qui sopra.",
+  "Sull'orologio: Allenamento → I miei allenamenti, dopo aver toccato \"Manda la corsa all'orologio\". Altrimenti segui i tempi qui sotto.",
   "È tutto a tempo: il ritmo lo decidi a sensazione.",
   'Superficie morbida (sterrato, parco) quando puoi: meno impatto su ginocchia e tendini.',
 ];

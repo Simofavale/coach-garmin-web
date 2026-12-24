@@ -304,7 +304,7 @@ function viewToday() {
   out.push(`<section class="hero" style="--lc:${L.color}"><div class="hero-top"><div class="ring">${ring((rec.recovery || 0) / 100, L.color)}<div class="rv"><b>${rec.recovery ?? '–'}</b><span>${rec.source === 'coach' ? 'prontezza' : 'stima'}</span></div></div>
     <div style="flex:1;min-width:0"><span class="badge" style="background:${L.color}">${L.label}</span>${partsBars(rec)}</div></div>
     <button class="btn plain" style="min-height:28px;justify-content:flex-start;padding:0" data-act="prontezza">${ic('information-circle')}Come la calcolo</button></section>`);
-  // 2. allenamento: corsa o rulli
+  // allenamento (corsa o rulli): va in pagina sotto le schede
   const w = dec.workout, isRun = w?.sport === 'run', ai = U.aiRuns[k] && U.sports[k] !== 'bike';
   const steps = w && (adj ? adj.steps : w.steps), mins = w && (adj ? adj.minutes : w.minutes);
   let tr = '';
@@ -326,10 +326,8 @@ function viewToday() {
     if (U.goal.extras?.[k] && !U.goal.extras[k].recorded) tr += `<div class="tiny strong" style="color:var(--accent-ink)">Allenamento in più: i prossimi giorni sono già ribilanciati</div><button class="btn danger" data-act="unextra">Annulla l'allenamento in più</button>`;
     else if (!w) tr += `<button class="btn soft" data-act="extra">${ic('add')}Voglio allenarmi lo stesso</button><div class="tiny">Creo una seduta su misura per come stai oggi e alleggerisco i prossimi giorni.</div>`;
   }
-  out.push(card('Allenamento', isRun ? 'walk' : 'bicycle', tr));
-  if (w && !isRun) out.push(myWhooshCard(w, steps, adj));
-  // 3. schede a scorrimento: dati, sensazioni, pratico
-  if (adj && w && w.code !== 'PIANO') dec.practical[0] = `Su MyWhoosh segui i blocchi qui sopra: è ${w.code} su misura per oggi, più leggero del file salvato "${w.code} ${w.name}".`;
+  // 2. schede a scorrimento: dati, sensazioni, pratico
+  if (adj && w && w.code !== 'PIANO') dec.practical[0] = `Su MyWhoosh segui i blocchi qui sotto: è ${w.code} su misura per oggi, più leggero del file salvato "${w.code} ${w.name}".`;
   const bbDet = t?.bbTime ? `dato CIRQA delle ${hhmm(t.bbTime)}` : t?.bbCharged != null ? `+${t.bbCharged} stanotte` : '';
   const ins = X.insights(t, days, DATA.activities);
   const dati = `<div class="grid2 in-card">
@@ -348,6 +346,9 @@ function viewToday() {
   const slides = [['Cosa dicono i tuoi dati', 'sparkles', dati], ['Check sensazioni', 'heart', sens], ['Oggi nel pratico', 'checkmark-circle', pratico]];
   out.push(`<div class="slides" id="slides" tabindex="0" aria-label="Schede da scorrere">${slides.map(x => card(...x)).join('')}</div>
     <div class="dots" id="dots">${slides.map((x, i) => `<button data-act="slide" data-i="${i}" aria-label="${x[0]}"></button>`).join('')}</div>`);
+  // 3. allenamento
+  out.push(card('Allenamento', isRun ? 'walk' : 'bicycle', tr));
+  if (w && !isRun) out.push(myWhooshCard(w, steps, adj));
   // 4. il sonno della notte, interattivo
   out.push(sleepCard());
   if (dec.dataWarnings.length) out.push(card('Controllo dati', 'warning', dec.dataWarnings.map(x => bullet(x, 'information-circle', 'var(--orange)')).join('')));
