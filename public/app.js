@@ -243,6 +243,8 @@ const TABS = [['oggi', 'Oggi', 'sunny'], ['piano', 'Piano', 'calendar'], ['dieta
 $('#tabbar').innerHTML = TABS.map(([id, label, icon]) => `<a href="#/${id}" data-tab="${id}">${ic(icon + '-outline', 'ti-off')}${ic(icon, 'ti-on')}<span>${label}</span></a>`).join('');
 window.addEventListener('hashchange', route);
 function route() {
+  if (swiping && $('#slides')) { routeLater = true; return; }   // non ridisegna mentre stai scorrendo le schede
+  swiping = false;
   if (!DATA) return;
   const tab = (location.hash.match(/^#\/(\w+)/) || [])[1] || 'oggi';
   document.querySelectorAll('#tabbar a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
@@ -352,23 +354,32 @@ function viewToday() {
   $('#view').innerHTML = out.join('');
   bindSleep(); bindSlides();
 }
-/** Schede a scorrimento: ricorda quella aperta quando la pagina si ridisegna e adatta l'altezza alla scheda visibile. */
-let slideIdx = 0;
-function syncSlides() {
-  const box = $('#slides'); if (!box) return;
-  [...$('#dots').children].forEach((b, i) => b.classList.toggle('on', i === slideIdx));
-  box.style.height = box.children[slideIdx].offsetHeight + 'px';
-}
+/**
+ * Schede a scorrimento. Hanno tutte la stessa altezza (CSS): mentre scorri non deve cambiare nulla nella pagina,
+ * altrimenti su iPhone lo scorrimento si ferma a metà. A dito alzato controlla che la scheda sia intera.
+ */
+let slideIdx = 0, swiping = false, routeLater = false;
 const slideX = (box, i) => box.children[i].offsetLeft - box.children[0].offsetLeft;
 function bindSlides() {
   const box = $('#slides'); if (!box) return;
+  const dots = () => [...$('#dots').children].forEach((b, i) => b.classList.toggle('on', i === slideIdx));
   slideIdx = Math.min(slideIdx, box.children.length - 1);
-  box.scrollLeft = slideX(box, slideIdx); syncSlides();
+  box.scrollLeft = slideX(box, slideIdx); dots();
+  let timer, down = false;
+  const settle = () => {
+    if (down || !box.isConnected) return;
+    if (Math.abs(slideX(box, slideIdx) - box.scrollLeft) > 2) return goSlide(slideIdx);   // ferma a metà: completa lo scorrimento
+    swiping = false;
+    if (routeLater) { routeLater = false; route(); }
+  };
+  const wait = () => { clearTimeout(timer); timer = setTimeout(settle, 160); };
   box.addEventListener('scroll', () => {
     const i = [...box.children].reduce((b, _, j) => Math.abs(slideX(box, j) - box.scrollLeft) < Math.abs(slideX(box, b) - box.scrollLeft) ? j : b, 0);
-    if (i !== slideIdx) { slideIdx = i; syncSlides(); }
+    if (i !== slideIdx) { slideIdx = i; dots(); }
+    wait();
   }, { passive: true });
-  new ResizeObserver((_, o) => (box.isConnected ? syncSlides() : o.disconnect())).observe(box.children[0]);
+  box.addEventListener('touchstart', () => { down = swiping = true; clearTimeout(timer); }, { passive: true });
+  for (const ev of ['touchend', 'touchcancel']) box.addEventListener(ev, e => { if (!e.touches.length) { down = false; wait(); } }, { passive: true });
 }
 function goSlide(i) { const box = $('#slides'); box?.scrollTo({ left: slideX(box, i), behavior: 'smooth' }); }
 /** Corsa o rulli per oggi. Se nel check-in avevi detto "non ho voglia", la scelta dello sport lo annulla. */
@@ -418,7 +429,7 @@ function sleepCard() {
       <div><div class="k">Risvegli</div><div class="v mono">${wakes}</div></div>
     </div>
     <div class="hyp" id="hyp">${hypnogram(n)}<div class="hyp-cursor" hidden></div></div>
-    <div class="hyp-info" id="hypInfo"><span class="tiny">Tocca o trascina il dito sul grafico per vedere ogni momento della notte. Per cambiare scheda scorri fuori dal grafico.</span></div>
+    <div class="hyp-info" id="hypInfo"><span class="tiny">Tocca il grafico per vedere un momento della notte. Tieni premuto e trascina per scorrerla tutta.</span></div>
     <div class="seg">${SLEEP_LAYERS.filter(([k]) => n[k]?.length).map(([k, l]) => `<button class="${sleepLayer === k ? 'on' : ''}" data-layer="${k}">${l}</button>`).join('')}</div>
     <div class="phases">${PHASES.map(([l, c], i) => `<div><span class="dot" style="background:${c}"></span><span class="grow">${l}</span><b class="mono" style="white-space:nowrap">${hmin(Math.round(tot[i]))}</b><span class="tiny">${Math.round(tot[i] / all * 100)}%</span></div>`).join('')}</div>
   </section>`;
@@ -446,7 +457,7 @@ function hypnogram(n) {
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="hyp-svg">${ticks}<path d="${path}" fill="none" stroke="var(--line)" stroke-width="1"/>${bars}${curve}</svg>
     <div class="hyp-rows">${PHASES.slice().reverse().map(([l]) => `<span>${l}</span>`).join('')}</div>`;
 }
-function redrawSleep() { const c = $('#sleepCard'); if (!c) return; c.outerHTML = sleepCard(); bindSleep(); syncSlides(); }
+function redrawSleep() { const c = $('#sleepCard'); if (!c) return; c.outerHTML = sleepCard(); bindSleep(); }
 function bindSleep() {
   const box = $('#hyp'); if (!box) return;
   const n = nights()[sleepIdx]?.night; if (!n) return;
@@ -460,12 +471,15 @@ function bindSleep() {
     cur.hidden = false; cur.style.left = `${x}px`;
     const extra = SLEEP_LAYERS.map(([k, lab, , u]) => { const v = near(n[k], t); return v != null ? `${lab} <b>${v}${u ? ' ' + u : ''}</b>` : null; }).filter(Boolean).join(' · ');
     info.innerHTML = `<span class="dot" style="background:${c}"></span><b class="mono">${hhmm(t)}</b> <b style="color:${c}">${l}</b> <span class="tiny">da ${hhmm(seg[0])} a ${hhmm(seg[1])} (${durata(Math.round((seg[1] - seg[0]) / 60e3))})</span><div class="tiny">${extra}</div>`;
-    syncSlides();
-    if (ev.cancelable && ev.type === 'touchmove') ev.preventDefault();
   };
-  box.addEventListener('pointerdown', show);
-  box.addEventListener('pointermove', e => { if (e.buttons || e.pointerType !== 'mouse') show(e); });
-  box.addEventListener('touchmove', show, { passive: false });
+  // un tocco mostra il momento; tenendo premuto si trascina. Uno scorrimento veloce cambia scheda (o pagina) come altrove.
+  let hold, drag = false;
+  box.addEventListener('click', show);
+  box.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && e.buttons) show(e); });
+  box.addEventListener('touchstart', e => { drag = false; clearTimeout(hold); hold = setTimeout(() => { drag = true; show(e); }, 220); }, { passive: true });
+  box.addEventListener('touchmove', e => { if (drag) { if (e.cancelable) e.preventDefault(); show(e); } else clearTimeout(hold); }, { passive: false });
+  for (const ev of ['touchend', 'touchcancel']) box.addEventListener(ev, () => { clearTimeout(hold); drag = false; }, { passive: true });
+  box.addEventListener('contextmenu', e => e.preventDefault());
 }
 const hrvStatus = s => ({ BALANCED: 'bilanciata', LOW: 'bassa', UNBALANCED: 'sbilanciata', POOR: 'scarsa' })[String(s).toUpperCase()] || String(s).toLowerCase();
 const feedback = s => String(s).replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase());
