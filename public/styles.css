@@ -313,3 +313,17 @@ input, select, textarea { font-size: 16px; }
 .phases { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; font-size: 13.5px; }
 .phases > div { display: flex; align-items: center; gap: 6px; }
 .phases .grow { flex: 1; }
+
+/* Oggi: scelta corsa/rulli e schede a scorrimento */
+.seg.sport button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; font-size: 15px; }
+.seg.sport svg.ion { width: 18px; height: 18px; }
+.slides { display: flex; align-items: flex-start; gap: 12px; margin: 0 -16px; padding: 0 16px; scroll-padding: 0 16px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; transition: height .2s ease; outline-offset: -2px; }
+.slides::-webkit-scrollbar { display: none; }
+.slides > .card { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
+.in-card .tile { background: var(--bg); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .in-card .tile { background: var(--fill); } }
+.dots { display: flex; justify-content: center; margin: -6px 0; }
+.dots button { width: 32px; height: 28px; display: grid; place-items: center; }
+.dots button::after { content: ""; width: 7px; height: 7px; border-radius: 4px; background: var(--muted); opacity: .45; transition: width .2s; }
+.dots button.on::after { width: 20px; background: var(--accent); opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .slides, .dots button::after { transition: none; } }

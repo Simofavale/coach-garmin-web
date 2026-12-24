@@ -474,18 +474,19 @@ export function registerUnplanned(g, activities, k = today()) {
 }
 
 /** Progressione automatica: guarda ieri e alza o abbassa la difficoltà (una volta al giorno). */
-export function updateProgression(g, days, activities, checkIns, k = today()) {
+export function updateProgression(g, days, activities, checkIns, k = today(), sports = {}) {
   if (g.lastProgressionCheck === k) return null;
   g.lastProgressionCheck = k;
   const yk = addDays(k, -1), planned = session(g, yk);
   if (!planned || planned.minutes <= 0 || planned.phase === EXTRA_PHASE) return null;
-  const did = activities.filter(a => a.key === yk && (planned.sport === 'run' ? isRun(a) : isRide(a)));
+  const sport = sports[yk] || planned.sport, goalMin = sport === planned.sport ? planned.minutes : swapMinutes(planned.minutes, sport);   // vale anche se hai cambiato sport
+  const did = activities.filter(a => a.key === yk && (sport === 'run' ? isRun(a) : isRide(a)));
   const t = days.find(d => d.key === k), feel = checkIns[k]?.feeling;
   const good = (t?.readiness ?? 60) >= 60 && String(t?.hrvStatus || 'BALANCED').toUpperCase() !== 'LOW' && (feel ?? 7) >= 6;
   const doneMin = did.reduce((s, a) => s + a.minutes, 0);
   g.progression = g.progression || 0;
   if (!did.length) { g.progression = Math.max(-0.06, g.progression - 0.01); return 'Ieri la seduta prevista non risulta fatta: abbasso di poco la difficoltà.'; }
-  if (doneMin >= planned.minutes * 0.9 && good) { g.progression = Math.min(0.08, g.progression + 0.01); return `Ieri hai completato ${planned.title} e oggi sei recuperato: alzo la difficoltà (+1%).`; }
+  if (doneMin >= goalMin * 0.9 && good) { g.progression = Math.min(0.08, g.progression + 0.01); return `Ieri hai completato ${planned.title} e oggi sei recuperato: alzo la difficoltà (+1%).`; }
   if (!good) { g.progression = Math.max(-0.06, g.progression - 0.02); return 'La seduta di ieri ti ha affaticato più del previsto: riduco la difficoltà (−2%).'; }
   return null;
 }
@@ -499,7 +500,7 @@ export function practical(w) {
   return out;
 }
 export const runPractical = () => [
-  "Sull'orologio: Allenamento → I miei allenamenti, se la corsa è già stata caricata dall'app iPhone. Altrimenti segui i tempi qui sopra.",
+  "Sull'orologio: Allenamento → I miei allenamenti, dopo aver toccato \"Manda la corsa all'orologio\". Altrimenti segui i tempi qui sopra.",
   "È tutto a tempo: il ritmo lo decidi a sensazione.",
   'Superficie morbida (sterrato, parco) quando puoi: meno impatto su ginocchia e tendini.',
 ];
@@ -562,7 +563,7 @@ function decide(inp) {
   const load = recentLoad(inp.activities, k);
   if (load.level === 2) {
     reasons.push(`${load.summary}: oggi serve recuperare, così assorbi il lavoro fatto.`);
-    if (light !== 'verde' || (c?.feeling ?? 7) <= 5) return finish(null, "Riposo dopo lo sforzo di ieri: al massimo una passeggiata.");
+    if (!inp.picked && (light !== 'verde' || (c?.feeling ?? 7) <= 5)) return finish(null, "Riposo dopo lo sforzo di ieri: al massimo una passeggiata.");
     if (w.intensity > I.recovery) { change = "Sostituito con recupero attivo: dopo lo sforzo di ieri niente fondo né intensità."; w = adHoc(I.recovery, 35); }
   } else if (load.level === 1) {
     reasons.push(`${load.summary}: oggi più leggero e più corto.`);
@@ -595,6 +596,17 @@ function decide(inp) {
   return finish(w, change, !c);
 }
 
+/** Minuti equivalenti passando da uno sport all'altro: la corsa pesa di più, quindi dura circa il 70% dei rulli. */
+const swapMinutes = (m, to) => { const r = Math.round((to === 'run' ? m * 0.7 : m / 0.7) / 5) * 5; return to === 'run' ? Math.max(20, Math.min(60, r)) : Math.max(30, Math.min(90, r)); };
+/** Seduta del giorno nello sport scelto da Simone (corsa o rulli). Nei giorni di riposo: seduta facile e corta. */
+function pickedWorkout(planned, sport) {
+  if (planned?.sport === sport) return planned;
+  const i = !planned ? I.endurance : planned.intensity === I.test ? I.tempo : planned.intensity;
+  const m = planned ? swapMinutes(planned.minutes, sport) : sport === 'run' ? 30 : 45;
+  const why = planned ? `Hai scelto ${sport === 'run' ? 'la corsa' : 'i rulli'} al posto di "${title(planned)}": stesso tipo di sforzo, durata adattata.` : 'Oggi era riposo: seduta facile e corta, per muoverti senza togliere energie ai prossimi giorni.';
+  return sport === 'run' ? runWorkout(i, m, null, why) : adHoc(i, m, null, why);
+}
+
 /** Decisione completa del giorno, con il piano attivo se c'è. */
 export function decision(data, user, k = today()) {
   const days = data.days;
@@ -606,10 +618,14 @@ export function decision(data, user, k = today()) {
     if (ses && ses.minutes > 0) { override = planWorkout(ses); slot = { kind: 'session', code: 'PIANO', weekName: ses.phase }; }
     else slot = { kind: 'rest' };
   }
-  const checkIn = user.checkIns[k] || null;
-  const d = decide({ date: k, slot, today: t, history: days, activities: data.activities, checkIn, recovery: rec, plannedOverride: override });
+  const checkIn = user.checkIns[k] || null, pick = user.sports?.[k];
+  const planned = override || (['session', 'optional'].includes(slot.kind) ? lib(slot.code) : null);
+  const base = !user.goal ? planned : null;
+  if (pick) { override = pickedWorkout(planned, pick); slot = { ...slot, kind: 'session' }; }
+  const d = decide({ picked: !!pick, date: k, slot, today: t, history: days, activities: data.activities, checkIn, recovery: rec, plannedOverride: override });
   d.recovery = rec; d.session = ses;
-  d.baseWorkout = !user.goal && ['session', 'optional'].includes(slot.kind) ? lib(slot.code) : null;
+  if (pick && /^Confermato/.test(d.change || '')) d.change = null;   // la spiegazione della scelta è già nel perché della seduta
+  d.baseWorkout = base; d.restDay = !planned;
   if (override?.sport === 'run' && d.workout) adaptRun(d, override, d.workout, checkIn);
   return d;
 }
@@ -623,10 +639,11 @@ function adaptRun(d, planned, w, c) {
   if (w.code === 'CORSA') run = w;
   else {
     const i = Math.min(w.intensity, planned.intensity);
-    const m = i < planned.intensity ? Math.min(planned.minutes, i === I.recovery ? 25 : 40) : planned.minutes;
+    let m = i < planned.intensity ? Math.min(planned.minutes, i === I.recovery ? 25 : 40) : Math.min(planned.minutes, Math.max(20, w.minutes));
+    if (c?.lowTime) m = Math.min(m, 35);
     run = runWorkout(i, m);
     if (i < planned.intensity) d.change = `Corsa alleggerita: ${run.name} invece di ${planned.name}.`;
-    else d.change = null;
+    else d.change = run.minutes < planned.minutes ? `Corsa accorciata a ${run.minutes}' (erano ${planned.minutes}').` : null;
   }
   Object.assign(d, { workout: run, headline: `Oggi fai ${run.name}: ${run.minutes} minuti di corsa.`, practical: runPractical() });
 }

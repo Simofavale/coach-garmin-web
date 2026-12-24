@@ -60,6 +60,7 @@ function showLocked() {
 const UKEY = 'coachgarmin:utente';
 const U = Object.assign({ checkIns: {}, goal: null, chat: [], blockStart: C.startOfWeek(C.today()), ftpManual: null, aiRuns: {} }, store.get(UKEY, {}));
 U.aiRuns = U.aiRuns || {};
+U.sports = U.sports || {};   // sport scelto giorno per giorno: 'run' o 'bike'
 const GKEY = 'coachgarmin:gemini';
 const geminiKey = () => store.get(GKEY, '') || DATA?.geminiKey || '';
 let MWLIST = null, MWSTATE = '';   // allenamenti salvati su MyWhoosh (letti all'apertura)
@@ -93,7 +94,7 @@ async function loadData({ quiet = false } = {}) {
     DATA = d;
     if (U.goal) {
       const extra = C.registerUnplanned(U.goal, DATA.activities);
-      const msg = C.updateProgression(U.goal, DATA.days, DATA.activities, U.checkIns);
+      const msg = C.updateProgression(U.goal, DATA.days, DATA.activities, U.checkIns, C.today(), U.sports);
       if (extra || msg) { saveU(); toast([extra, msg].filter(Boolean).join(' '), 7000); }
     }
     // non ridisegna mentre stai scrivendo in un campo (altrimenti quello che incolli sparisce)
@@ -228,7 +229,7 @@ async function checkVersion() {
 /** Decisione del giorno: se hai programmato la corsa con l'AI vale lei, come nell'app iPhone. */
 function dayDecision(k = C.today()) {
   const d = C.decision(DATA, U, k), ai = U.aiRuns[k];
-  if (ai && !d.stopWarning) {
+  if (ai && !d.stopWarning && U.sports[k] !== 'bike') {
     const w = AI.toWorkout(ai);
     d.planned = d.workout;
     Object.assign(d, { workout: w, headline: `Oggi fai ${w.name}: ${w.minutes} minuti di corsa.`, change: `Corsa programmata ${ai.model === 'Gemini' ? 'da Gemini' : 'dal coach'} su quello che hai scritto: "${ai.note}".`, practical: C.runPractical(), provisional: false });
@@ -299,60 +300,91 @@ function viewToday() {
   const out = [];
   out.push(DATA.error ? `<div class="syncbar warn">${ic('warning')}${esc(DATA.error)}</div>`
     : `<div class="syncbar">${ic('checkmark-circle')}Garmin aggiornato ${DATA.updated ? ago(DATA.updated) : '–'}${DATA.demo ? ' · <b>dati di prova</b>' : ''}</div>`);
-  // essenziali Garmin
+  // 1. prontezza
+  out.push(`<section class="hero" style="--lc:${L.color}"><div class="hero-top"><div class="ring">${ring((rec.recovery || 0) / 100, L.color)}<div class="rv"><b>${rec.recovery ?? '–'}</b><span>${rec.source === 'coach' ? 'prontezza' : 'stima'}</span></div></div>
+    <div style="flex:1;min-width:0"><span class="badge" style="background:${L.color}">${L.label}</span>${partsBars(rec)}</div></div>
+    <button class="btn plain" style="min-height:28px;justify-content:flex-start;padding:0" data-act="prontezza">${ic('information-circle')}Come la calcolo</button></section>`);
+  // 2. allenamento: corsa o rulli
+  const w = dec.workout, isRun = w?.sport === 'run', ai = U.aiRuns[k] && U.sports[k] !== 'bike';
+  const steps = w && (adj ? adj.steps : w.steps), mins = w && (adj ? adj.minutes : w.minutes);
+  let tr = '';
+  if (!dec.stopWarning) tr += `<div class="seg sport">${[['run', 'Corsa', 'walk'], ['bike', 'Rulli', 'bicycle']].map(([v, l, i]) => `<button class="${w?.sport === v ? 'on' : ''}" aria-pressed="${w?.sport === v}" data-act="sport" data-v="${v}">${ic(i)}${l}</button>`).join('')}</div>`;
+  tr += `<div class="headline">${esc(dec.headline)}</div>`;
+  if (dec.provisional) tr += `<button class="prov" data-act="checkin">${ic('time')}Provvisorio: fai il check-in</button>`;
+  if (w) tr += profile(steps) + `<div class="chips"><span class="chip" style="color:${C.INT_COLOR[w.intensity]}">${C.INT_LABEL[w.intensity]}</span><span class="chip">${mins} min</span>${isRun ? '<span class="chip">corsa a tempo</span>' : `<span class="chip">${esc(adj ? `fino al ${Math.round(adj.peak * 100)}%` : w.range)}</span><span class="chip">TSS ${C.tss(steps)}</span>${ftp() ? `<span class="chip">FTP ${ftp()} W</span>` : ''}`}</div>`;
+  if (dec.change) tr += `<div class="strong" style="font-size:15px">${esc(dec.change)}</div>`;
+  if (adj) tr += `<div class="banner info"><b>Su misura per oggi:</b> ${esc(adj.why.join(' '))}</div>`;
+  tr += dec.reasons.map(r => bullet(r, 'chevron-forward', L.color)).join('');
+  if (dec.stopWarning) tr += `<div class="bullet stop">${ic('medkit')}<span>${esc(dec.stopWarning)}</span></div>`;
+  if (w) tr += stepsTable(w, steps) + (w.why ? `<div class="sub">${esc(w.why)}</div>` : '');
+  if (isRun) {
+    tr += `<button class="btn soft" data-act="runai">${ic('sparkles')}${ai ? 'Modifica la corsa con l\'AI' : 'Adatta la corsa con l\'AI'}</button>`;
+    if (repoInfo()) tr += `<button class="btn soft" data-act="sendruns">${ic('refresh')}Manda la corsa all'orologio</button>`;
+  }
+  if (!dec.stopWarning && (U.sports[k] || ai)) tr += `<button class="btn plain" data-act="${ai ? 'runai-del' : 'sport-del'}">${dec.restDay ? 'Torna al riposo' : `Torna all'allenamento del ${U.goal ? 'piano' : 'programma base'}`}</button>`;
+  if (U.goal && !dec.stopWarning) {
+    if (U.goal.extras?.[k] && !U.goal.extras[k].recorded) tr += `<div class="tiny strong" style="color:var(--accent-ink)">Allenamento in più: i prossimi giorni sono già ribilanciati</div><button class="btn danger" data-act="unextra">Annulla l'allenamento in più</button>`;
+    else if (!w) tr += `<button class="btn soft" data-act="extra">${ic('add')}Voglio allenarmi lo stesso</button><div class="tiny">Creo una seduta su misura per come stai oggi e alleggerisco i prossimi giorni.</div>`;
+  }
+  out.push(card('Allenamento', isRun ? 'walk' : 'bicycle', tr));
+  if (w && !isRun) out.push(myWhooshCard(w, steps, adj));
+  // 3. schede a scorrimento: dati, sensazioni, pratico
+  if (adj && w && w.code !== 'PIANO') dec.practical[0] = `Su MyWhoosh segui i blocchi qui sopra: è ${w.code} su misura per oggi, più leggero del file salvato "${w.code} ${w.name}".`;
   const bbDet = t?.bbTime ? `dato CIRQA delle ${hhmm(t.bbTime)}` : t?.bbCharged != null ? `+${t.bbCharged} stanotte` : '';
-  out.push(`<div class="grid2">
+  const ins = X.insights(t, days, DATA.activities);
+  const dati = `<div class="grid2 in-card">
     ${tile('Body Battery', 'battery-half', '#30b0c7', t?.key === k ? t?.bodyBatteryNow : null, '', bbDet, 'bb')}
     ${tile('Sonno', 'moon', '#5856d6', t?.sleepScore, '/100', t?.sleepHours != null ? C.hm(t.sleepHours) : '', 'sonno')}
     ${tile('HRV notturna', 'pulse', '#ff2d55', t?.hrv, 'ms', t?.hrvLow != null ? `fascia ${t.hrvLow}–${t.hrvHigh}${t.hrvStatus ? ' · ' + hrvStatus(t.hrvStatus) : ''}` : '', 'hrv')}
     ${tile('Sonno ristoratore', 'bed', '#5856d6', t?.deepMin != null && t?.remMin != null ? C.hm((t.deepMin + t.remMin) / 60) : null, '', t?.deepMin != null ? `profondo ${t.deepMin}' · REM ${t.remMin}'` : '', 'ristoratore')}
     ${tile('FC a riposo', 'heart', '#ff3b30', t?.restingHR, 'bpm', t?.stressAvg != null ? `stress medio ${t.stressAvg}` : '', 'fc')}
     ${tile('Stato di salute', 'medkit', C.LIGHT[h.light].color, `<span style="font-size:18px">${esc(h.label)}</span>`, '', h.items.filter(i => !i.normal).map(i => i.name).join(', ') || h.items.map(i => i.name).join(' · '), 'salute')}
-  </div>`);
-  // il sonno della notte, interattivo
+  </div>${ins.length ? `<div class="sub">${esc(X.insightSummary(ins))}</div><button class="btn soft" data-act="insights">${ic('sparkles')}Spiegazioni e consigli</button>` : ''}`;
+  const knee = { none: 'nessun dolore', light: 'leggero', worse: 'peggiorato' };
+  const voce = (l, v) => `<div class="row"><span class="grow">${l}</span><b>${v}</b></div>`;
+  const sens = ci ? voce('Come ti senti', `${ci.feeling}/10`) + voce('Gambe pesanti', ci.heavyLegs ? 'sì' : 'no') + voce('Ginocchio', knee[ci.knee]) + voce('Sintomi o malessere', ci.symptoms ? 'sì' : 'no') + voce('Poco tempo', ci.lowTime ? 'sì' : 'no') + voce('Non ho voglia', ci.noWill ? 'sì' : 'no') + `<button class="btn soft" data-act="checkin">${ic('heart')}Modifica</button>`
+    : `<div class="sub">Dimmi come stai: sensazioni, gambe, ginocchio e tempo. Serve a confermare o cambiare l'allenamento di oggi.</div><button class="btn orange" data-act="checkin">${ic('heart')}Fai il check-in</button>`;
+  const pratico = dec.practical.map((p, i) => `<div class="bullet"><span class="chip" style="min-width:22px;text-align:center;align-self:flex-start">${i + 1}</span><span>${esc(p)}</span></div>`).join('');
+  const slides = [['Cosa dicono i tuoi dati', 'sparkles', dati], ['Check sensazioni', 'heart', sens], ['Oggi nel pratico', 'checkmark-circle', pratico]];
+  out.push(`<div class="slides" id="slides" tabindex="0" aria-label="Schede da scorrere">${slides.map(x => card(...x)).join('')}</div>
+    <div class="dots" id="dots">${slides.map((x, i) => `<button data-act="slide" data-i="${i}" aria-label="${x[0]}"></button>`).join('')}</div>`);
+  // 4. il sonno della notte, interattivo
   out.push(sleepCard());
-  // decisione
-  const w = dec.workout;
-  let hero = `<div class="hero-top"><div class="ring">${ring((rec.recovery || 0) / 100, L.color)}<div class="rv"><b>${rec.recovery ?? '–'}</b><span>${rec.source === 'coach' ? 'prontezza' : 'stima'}</span></div></div>
-    <div style="flex:1;min-width:0"><span class="badge" style="background:${L.color}">${L.label}</span>${partsBars(rec)}</div></div>
-    <div class="hr"></div><div class="headline">${esc(dec.headline)}</div>`;
-  hero += `<button class="btn plain" style="min-height:28px;justify-content:flex-start;padding:0" data-act="prontezza">${ic('information-circle')}Come la calcolo</button>`;
-  if (dec.provisional) hero += `<div class="prov">${ic('time')}Provvisorio: fai il check-in</div>`;
-  if (w) hero += profile(adj ? adj.steps : w.steps);
-  if (dec.change) hero += `<div class="strong" style="font-size:15px">${esc(dec.change)}</div>`;
-  hero += dec.reasons.map(r => bullet(r, 'chevron-forward', L.color)).join('');
-  if (dec.stopWarning) hero += `<div class="bullet stop">${ic('medkit')}<span>${esc(dec.stopWarning)}</span></div>`;
-  if (!dec.stopWarning) {
-    const isRun = w?.sport === 'run';
-    hero += `<button class="btn ${isRun || U.aiRuns[k] ? '' : 'soft'}" data-act="runai">${ic('sparkles')}${U.aiRuns[k] ? 'Modifica la corsa con l\'AI' : isRun ? 'Adatta la corsa con l\'AI' : 'Oggi corro: programma con l\'AI'}</button>`;
-    if (U.aiRuns[k]) hero += `<button class="btn plain" data-act="runai-del">Torna all'allenamento del ${U.goal ? 'piano' : 'programma base'}</button>`;
-  }
-  if (U.goal && !dec.stopWarning) {
-    if (U.goal.extras?.[k] && !U.goal.extras[k].recorded) hero += `<div class="tiny strong" style="color:var(--accent-ink)">Allenamento in più: i prossimi giorni sono già ribilanciati</div><button class="btn danger" data-act="unextra">Annulla l'allenamento in più</button>`;
-    else if (!w) hero += `<button class="btn soft" data-act="extra">${ic('add')}Voglio allenarmi lo stesso</button><div class="tiny">Creo una seduta su misura per come stai oggi e alleggerisco i prossimi giorni.</div>`;
-  }
-  out.push(`<section class="hero" style="--lc:${L.color}">${hero}</section>`);
-  // allenamento nel dettaglio
-  if (w) {
-    const steps = adj ? adj.steps : w.steps, mins = adj ? adj.minutes : w.minutes;
-    let body = `<div class="chips"><span class="chip" style="color:${C.INT_COLOR[w.intensity]}">${C.INT_LABEL[w.intensity]}</span><span class="chip">${mins} min</span>${w.sport === 'run' ? '<span class="chip">corsa a tempo</span>' : `<span class="chip">${esc(w.range)}</span><span class="chip">TSS ${C.tss(steps)}</span>${ftp() ? `<span class="chip">FTP ${ftp()} W</span>` : ''}`}</div>`;
-    if (adj) body += `<div class="banner info"><b>Su misura per oggi:</b> ${esc(adj.why.join(' '))}</div>`;
-    body += stepsTable(w, steps);
-    if (w.why) body += `<div class="sub">${esc(w.why)}</div>`;
-    out.push(card(w.sport === 'run' ? w.name : C.title(w), w.sport === 'run' ? 'walk' : 'bicycle', body));
-    if (w.sport !== 'run') out.push(myWhooshCard(w, steps, adj));
-  }
-  out.push(`<button class="btn ${ci ? '' : 'orange'}" data-act="checkin">${ic('heart')}${ci ? `Sensazioni ${ci.feeling}/10 · modifica` : 'Check-in sensazioni'}</button>`);
-  if (adj && w && w.code !== 'PIANO') dec.practical[0] = `Su MyWhoosh segui i blocchi qui sopra: è ${w.code} su misura per oggi, più leggero del file salvato "${w.code} ${w.name}".`;
-  const ins = X.insights(t, days, DATA.activities);
-  if (ins.length) out.push(`<section class="card"><div class="card-title">${ic('sparkles')}Cosa dicono i tuoi dati</div><div class="sub">${esc(X.insightSummary(ins))}</div>
-    ${ins.map((x, i) => `<details class="ins"><summary><span style="color:${x.color}">${ic(x.icon)}</span><span class="grow strong">${esc(x.title)}</span><span class="mono" style="color:${x.tone === 'good' ? '#2ecc71' : x.tone === 'watch' ? 'var(--orange)' : 'var(--ink-2)'}">${esc(x.value)}</span></summary>
-      <div class="sub" style="display:flex;flex-direction:column;gap:6px;padding:4px 0 6px 30px"><b style="color:var(--ink)">${esc(x.headline)}</b><span>${esc(x.detail)}</span>${x.tip ? `<span style="color:var(--accent-ink)"><b>Oggi:</b> ${esc(x.tip)}</span>` : ''}</div></details>`).join('')}
-    <div class="tiny">Interpretazioni generali di fisiologia dello sport, non diagnosi.</div></section>`);
-  out.push(card('Oggi nel pratico', 'checkmark-circle', dec.practical.map((p, i) => `<div class="bullet"><span class="chip" style="min-width:22px;text-align:center;align-self:flex-start">${i + 1}</span><span>${esc(p)}</span></div>`).join('')));
   if (dec.dataWarnings.length) out.push(card('Controllo dati', 'warning', dec.dataWarnings.map(x => bullet(x, 'information-circle', 'var(--orange)')).join('')));
   $('#view').innerHTML = out.join('');
-  bindSleep();
+  bindSleep(); bindSlides();
+}
+/** Schede a scorrimento: ricorda quella aperta quando la pagina si ridisegna e adatta l'altezza alla scheda visibile. */
+let slideIdx = 0;
+const slideX = (box, i) => box.children[i].offsetLeft - box.children[0].offsetLeft;
+function bindSlides() {
+  const box = $('#slides'); if (!box) return;
+  const sync = () => {
+    [...$('#dots').children].forEach((b, i) => b.classList.toggle('on', i === slideIdx));
+    box.style.height = box.children[slideIdx].offsetHeight + 'px';
+  };
+  box.scrollLeft = slideX(box, slideIdx); sync();
+  box.addEventListener('scroll', () => {
+    const i = [...box.children].reduce((b, _, j) => Math.abs(slideX(box, j) - box.scrollLeft) < Math.abs(slideX(box, b) - box.scrollLeft) ? j : b, 0);
+    if (i !== slideIdx) { slideIdx = i; sync(); }
+  }, { passive: true });
+  new ResizeObserver((_, o) => (box.isConnected ? sync() : o.disconnect())).observe(box.children[0]);
+}
+function goSlide(i) { const box = $('#slides'); box?.scrollTo({ left: slideX(box, i), behavior: 'smooth' }); }
+/** Corsa o rulli per oggi. Se nel check-in avevi detto "non ho voglia", la scelta dello sport lo annulla. */
+function pickSport(v) {
+  const k = C.today(), ci = U.checkIns[k];
+  U.sports[k] = v;
+  for (const x of Object.keys(U.sports)) if (x < C.addDays(k, -7)) delete U.sports[x];
+  if (ci?.noWill) ci.noWill = false;
+  saveU(); route();
+}
+function openInsights() {
+  const k = C.today(), days = DATA.days, t = days.find(d => d.key === k) || days[days.length - 1], ins = X.insights(t, days, DATA.activities);
+  sheet('Cosa dicono i tuoi dati', `<section class="card"><div class="sub">${esc(X.insightSummary(ins))}</div>
+    ${ins.map(x => `<details class="ins"><summary><span style="color:${x.color}">${ic(x.icon)}</span><span class="grow strong">${esc(x.title)}</span><span class="mono" style="color:${x.tone === 'good' ? '#2ecc71' : x.tone === 'watch' ? 'var(--orange)' : 'var(--ink-2)'}">${esc(x.value)}</span></summary>
+      <div class="sub" style="display:flex;flex-direction:column;gap:6px;padding:4px 0 6px 30px"><b style="color:var(--ink)">${esc(x.headline)}</b><span>${esc(x.detail)}</span>${x.tip ? `<span style="color:var(--accent-ink)"><b>Oggi:</b> ${esc(x.tip)}</span>` : ''}</div></details>`).join('')}
+    <div class="tiny">Interpretazioni generali di fisiologia dello sport, non diagnosi.</div></section>`);
 }
 /** Le tre parti della Prontezza: notte (stile WHOOP), tendenza HRV 7 giorni, readiness Garmin del mattino. */
 function partsBars(rec) {
@@ -1158,7 +1190,7 @@ function openRunAI() {
       <section class="card"><div class="card-title">${ic('walk')}${esc(w.name)}</div><div class="chips"><span class="chip">${w.minutes} min</span><span class="chip">corsa a tempo</span><span class="chip">${model === 'Gemini' ? 'Gemini' : 'coach sulle tue parole'}</span></div>
       ${profile(w.steps)}${stepsTable(w, w.steps)}<div class="sub">${esc(r.explanation)}</div>
       <button class="btn" id="runSave">${ic('checkmark-circle')}Usa questa corsa oggi</button></section>`;
-    $('#runSave').onclick = () => { U.aiRuns[k] = r; for (const x of Object.keys(U.aiRuns)) if (x < C.addDays(k, -7)) delete U.aiRuns[x]; saveU(); closeSheet(); route(); toast('Corsa di oggi impostata'); if (repoInfo() && ghToken()) setTimeout(sendRuns, 1500); };
+    $('#runSave').onclick = () => { U.aiRuns[k] = r; U.sports[k] = 'run'; for (const x of Object.keys(U.aiRuns)) if (x < C.addDays(k, -7)) delete U.aiRuns[x]; saveU(); closeSheet(); route(); toast('Corsa di oggi impostata'); if (repoInfo() && ghToken()) setTimeout(sendRuns, 1500); };
   };
 }
 
@@ -1182,7 +1214,11 @@ document.addEventListener('click', async e => {
   if (a === 'ghoff') { store.set(GH_KEY, ''); route(); return toast('GitHub scollegato da questo dispositivo'); }
   if (a === 'checkin') return openCheckIn();
   if (a === 'runai') return openRunAI();
-  if (a === 'runai-del') { delete U.aiRuns[k]; saveU(); route(); return toast('Torna l\'allenamento previsto'); }
+  if (a === 'runai-del') { delete U.aiRuns[k]; delete U.sports[k]; saveU(); route(); return toast('Torna l\'allenamento previsto'); }
+  if (a === 'sport') return pickSport(t.dataset.v);
+  if (a === 'sport-del') { delete U.sports[k]; saveU(); return route(); }
+  if (a === 'insights') return openInsights();
+  if (a === 'slide') return goSlide(+t.dataset.i);
   if (a === 'mwupload') return mwUpload();
   if (a === 'mwlib') return mwLibrary();
   if (a === 'nightprev') { sleepIdx++; return redrawSleep(); }
