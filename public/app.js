@@ -326,7 +326,7 @@ function viewToday() {
     if (U.goal.extras?.[k] && !U.goal.extras[k].recorded) tr += `<div class="tiny strong" style="color:var(--accent-ink)">Allenamento in più: i prossimi giorni sono già ribilanciati</div><button class="btn danger" data-act="unextra">Annulla l'allenamento in più</button>`;
     else if (!w) tr += `<button class="btn soft" data-act="extra">${ic('add')}Voglio allenarmi lo stesso</button><div class="tiny">Creo una seduta su misura per come stai oggi e alleggerisco i prossimi giorni.</div>`;
   }
-  // 2. schede a scorrimento: dati, sensazioni, pratico
+  // 2. schede a scorrimento: dati, sonno, sensazioni, pratico
   if (adj && w && w.code !== 'PIANO') dec.practical[0] = `Su MyWhoosh segui i blocchi qui sotto: è ${w.code} su misura per oggi, più leggero del file salvato "${w.code} ${w.name}".`;
   const bbDet = t?.bbTime ? `dato CIRQA delle ${hhmm(t.bbTime)}` : t?.bbCharged != null ? `+${t.bbCharged} stanotte` : '';
   const ins = X.insights(t, days, DATA.activities);
@@ -343,33 +343,33 @@ function viewToday() {
   const sens = ci ? voce('Come ti senti', `${ci.feeling}/10`) + voce('Gambe pesanti', ci.heavyLegs ? 'sì' : 'no') + voce('Ginocchio', knee[ci.knee]) + voce('Sintomi o malessere', ci.symptoms ? 'sì' : 'no') + voce('Poco tempo', ci.lowTime ? 'sì' : 'no') + voce('Non ho voglia', ci.noWill ? 'sì' : 'no') + `<button class="btn soft" data-act="checkin">${ic('heart')}Modifica</button>`
     : `<div class="sub">Dimmi come stai: sensazioni, gambe, ginocchio e tempo. Serve a confermare o cambiare l'allenamento di oggi.</div><button class="btn orange" data-act="checkin">${ic('heart')}Fai il check-in</button>`;
   const pratico = dec.practical.map((p, i) => `<div class="bullet"><span class="chip" style="min-width:22px;text-align:center;align-self:flex-start">${i + 1}</span><span>${esc(p)}</span></div>`).join('');
-  const slides = [['Cosa dicono i tuoi dati', 'sparkles', dati], ['Check sensazioni', 'heart', sens], ['Oggi nel pratico', 'checkmark-circle', pratico]];
-  out.push(`<div class="slides" id="slides" tabindex="0" aria-label="Schede da scorrere">${slides.map(x => card(...x)).join('')}</div>
+  const slides = [['Cosa dicono i tuoi dati', card('Cosa dicono i tuoi dati', 'sparkles', dati)], ['Sonno della notte', sleepCard()], ['Check sensazioni', card('Check sensazioni', 'heart', sens)], ['Oggi nel pratico', card('Oggi nel pratico', 'checkmark-circle', pratico)]].filter(x => x[1]);
+  out.push(`<div class="slides" id="slides" tabindex="0" aria-label="Schede da scorrere">${slides.map(x => x[1]).join('')}</div>
     <div class="dots" id="dots">${slides.map((x, i) => `<button data-act="slide" data-i="${i}" aria-label="${x[0]}"></button>`).join('')}</div>`);
   // 3. allenamento
   out.push(card('Allenamento', isRun ? 'walk' : 'bicycle', tr));
   if (w && !isRun) out.push(myWhooshCard(w, steps, adj));
-  // 4. il sonno della notte, interattivo
-  out.push(sleepCard());
   if (dec.dataWarnings.length) out.push(card('Controllo dati', 'warning', dec.dataWarnings.map(x => bullet(x, 'information-circle', 'var(--orange)')).join('')));
   $('#view').innerHTML = out.join('');
   bindSleep(); bindSlides();
 }
 /** Schede a scorrimento: ricorda quella aperta quando la pagina si ridisegna e adatta l'altezza alla scheda visibile. */
 let slideIdx = 0;
+function syncSlides() {
+  const box = $('#slides'); if (!box) return;
+  [...$('#dots').children].forEach((b, i) => b.classList.toggle('on', i === slideIdx));
+  box.style.height = box.children[slideIdx].offsetHeight + 'px';
+}
 const slideX = (box, i) => box.children[i].offsetLeft - box.children[0].offsetLeft;
 function bindSlides() {
   const box = $('#slides'); if (!box) return;
-  const sync = () => {
-    [...$('#dots').children].forEach((b, i) => b.classList.toggle('on', i === slideIdx));
-    box.style.height = box.children[slideIdx].offsetHeight + 'px';
-  };
-  box.scrollLeft = slideX(box, slideIdx); sync();
+  slideIdx = Math.min(slideIdx, box.children.length - 1);
+  box.scrollLeft = slideX(box, slideIdx); syncSlides();
   box.addEventListener('scroll', () => {
     const i = [...box.children].reduce((b, _, j) => Math.abs(slideX(box, j) - box.scrollLeft) < Math.abs(slideX(box, b) - box.scrollLeft) ? j : b, 0);
-    if (i !== slideIdx) { slideIdx = i; sync(); }
+    if (i !== slideIdx) { slideIdx = i; syncSlides(); }
   }, { passive: true });
-  new ResizeObserver((_, o) => (box.isConnected ? sync() : o.disconnect())).observe(box.children[0]);
+  new ResizeObserver((_, o) => (box.isConnected ? syncSlides() : o.disconnect())).observe(box.children[0]);
 }
 function goSlide(i) { const box = $('#slides'); box?.scrollTo({ left: slideX(box, i), behavior: 'smooth' }); }
 /** Corsa o rulli per oggi. Se nel check-in avevi detto "non ho voglia", la scelta dello sport lo annulla. */
@@ -419,7 +419,7 @@ function sleepCard() {
       <div><div class="k">Risvegli</div><div class="v mono">${wakes}</div></div>
     </div>
     <div class="hyp" id="hyp">${hypnogram(n)}<div class="hyp-cursor" hidden></div></div>
-    <div class="hyp-info" id="hypInfo"><span class="tiny">Tocca o trascina il dito sul grafico per vedere ogni momento della notte.</span></div>
+    <div class="hyp-info" id="hypInfo"><span class="tiny">Tocca o trascina il dito sul grafico per vedere ogni momento della notte. Per cambiare scheda scorri fuori dal grafico.</span></div>
     <div class="seg">${SLEEP_LAYERS.filter(([k]) => n[k]?.length).map(([k, l]) => `<button class="${sleepLayer === k ? 'on' : ''}" data-layer="${k}">${l}</button>`).join('')}</div>
     <div class="phases">${PHASES.map(([l, c], i) => `<div><span class="dot" style="background:${c}"></span><span class="grow">${l}</span><b class="mono" style="white-space:nowrap">${hmin(Math.round(tot[i]))}</b><span class="tiny">${Math.round(tot[i] / all * 100)}%</span></div>`).join('')}</div>
   </section>`;
@@ -447,7 +447,7 @@ function hypnogram(n) {
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="hyp-svg">${ticks}<path d="${path}" fill="none" stroke="var(--line)" stroke-width="1"/>${bars}${curve}</svg>
     <div class="hyp-rows">${PHASES.slice().reverse().map(([l]) => `<span>${l}</span>`).join('')}</div>`;
 }
-function redrawSleep() { const c = $('#sleepCard'); if (!c) return; c.outerHTML = sleepCard(); bindSleep(); }
+function redrawSleep() { const c = $('#sleepCard'); if (!c) return; c.outerHTML = sleepCard(); bindSleep(); syncSlides(); }
 function bindSleep() {
   const box = $('#hyp'); if (!box) return;
   const n = nights()[sleepIdx]?.night; if (!n) return;
@@ -461,6 +461,7 @@ function bindSleep() {
     cur.hidden = false; cur.style.left = `${x}px`;
     const extra = SLEEP_LAYERS.map(([k, lab, , u]) => { const v = near(n[k], t); return v != null ? `${lab} <b>${v}${u ? ' ' + u : ''}</b>` : null; }).filter(Boolean).join(' · ');
     info.innerHTML = `<span class="dot" style="background:${c}"></span><b class="mono">${hhmm(t)}</b> <b style="color:${c}">${l}</b> <span class="tiny">da ${hhmm(seg[0])} a ${hhmm(seg[1])} (${durata(Math.round((seg[1] - seg[0]) / 60e3))})</span><div class="tiny">${extra}</div>`;
+    syncSlides();
     if (ev.cancelable && ev.type === 'touchmove') ev.preventDefault();
   };
   box.addEventListener('pointerdown', show);
