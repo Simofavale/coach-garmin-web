@@ -312,6 +312,7 @@ function viewToday() {
   tr += `<div class="headline">${esc(dec.headline)}</div>`;
   if (dec.provisional) tr += `<button class="prov" data-act="checkin">${ic('time')}Provvisorio: fai il check-in</button>`;
   if (w) tr += profile(steps) + `<div class="chips"><span class="chip" style="color:${C.INT_COLOR[w.intensity]}">${C.INT_LABEL[w.intensity]}</span><span class="chip">${mins} min</span>${isRun ? '<span class="chip">corsa a tempo</span>' : `<span class="chip">${esc(adj ? `fino al ${Math.round(adj.peak * 100)}%` : w.range)}</span><span class="chip">TSS ${C.tss(steps)}</span>${ftp() ? `<span class="chip">FTP ${ftp()} W</span>` : ''}`}</div>`;
+  if (w) tr += sendBox(w, steps);
   if (dec.change) tr += `<div class="strong" style="font-size:15px">${esc(dec.change)}</div>`;
   if (adj) tr += `<div class="banner info"><b>Su misura per oggi:</b> ${esc(adj.why.join(' '))}</div>`;
   tr += dec.reasons.map(r => bullet(r, 'chevron-forward', L.color)).join('');
@@ -319,7 +320,6 @@ function viewToday() {
   if (w) tr += stepsTable(w, steps) + (w.why ? `<div class="sub">${esc(w.why)}</div>` : '');
   if (isRun) {
     tr += `<button class="btn soft" data-act="runai">${ic('sparkles')}${ai ? 'Modifica la corsa con l\'AI' : 'Adatta la corsa con l\'AI'}</button>`;
-    if (repoInfo()) tr += `<button class="btn soft" data-act="sendruns">${ic('refresh')}Manda la corsa all'orologio</button>`;
   }
   if (!dec.stopWarning && (U.sports[k] || ai)) tr += `<button class="btn plain" data-act="${ai ? 'runai-del' : 'sport-del'}">${dec.restDay ? 'Torna al riposo' : `Torna all'allenamento del ${U.goal ? 'piano' : 'programma base'}`}</button>`;
   if (U.goal && !dec.stopWarning) {
@@ -348,7 +348,6 @@ function viewToday() {
     <div class="dots" id="dots">${slides.map((x, i) => `<button data-act="slide" data-i="${i}" aria-label="${x[0]}"></button>`).join('')}</div>`);
   // 3. allenamento
   out.push(card('Allenamento', isRun ? 'walk' : 'bicycle', tr));
-  if (w && !isRun) out.push(myWhooshCard(w, steps, adj));
   if (dec.dataWarnings.length) out.push(card('Controllo dati', 'warning', dec.dataWarnings.map(x => bullet(x, 'information-circle', 'var(--orange)')).join('')));
   $('#view').innerHTML = out.join('');
   bindSleep(); bindSlides();
@@ -1130,28 +1129,33 @@ async function loadMyWhoosh() {
   try { MWLIST = await MW.saved(acc); MWSTATE = ''; } catch (e) { MWSTATE = e.message; }
   route();
 }
-function myWhooshCard(w, steps, adj) {
+/** Il pulsante di invio nella scheda Allenamento: corsa → orologio, rulli → MyWhoosh. */
+function sendBox(w, steps) {
+  const done = (t, sub) => `<div class="sent">${ic('checkmark-circle')}<div><b>${esc(t)}</b><div class="tiny">${esc(sub)}</div></div></div>`;
+  if (w.sport === 'run') {
+    const k = C.today(), want = wantedRuns()[k], there = DATA.runWorkouts?.[k];
+    if (want && there?.sig === want.sig) return done("Corsa già inviata all'orologio", "Sull'orologio: Allenamento › I miei allenamenti");
+    return `<button class="btn" data-act="sendruns">${ic('walk')}Invia corsa all'orologio</button>`;
+  }
+  const btn = (act, label, dis = '') => `<button class="btn mw" data-act="${act}" ${dis}>${ic('bicycle')}${label}</button>`;
+  const err = MWSTATE ? `<div class="banner">${esc(MWSTATE)}</div>` : '';
   const acc = MW.account(DATA);
-  if (!acc) return card('Su MyWhoosh oggi', 'bicycle', `<div class="sub">${w.code === 'PIANO' || adj ? 'Crea su MyWhoosh un allenamento con i blocchi qui sopra' : `Su MyWhoosh avvia "${esc(w.code + ' ' + w.name)}"`}. </div><button class="btn soft" data-act="linkmw">${ic('bicycle')}Collega MyWhoosh per caricarlo da qui</button>`);
-  if (acc.expired) return card('Su MyWhoosh oggi', 'bicycle', `<div class="banner">Accesso MyWhoosh scaduto.</div><button class="btn soft" data-act="linkmw">Ricollega MyWhoosh</button>`);
-  if (!MWLIST) return card('Su MyWhoosh oggi', 'bicycle', `<div class="sub">${MWSTATE ? esc(MWSTATE) : 'Leggo i tuoi allenamenti MyWhoosh…'}</div>`);
-  const sug = MW.suggestion(w, steps, MWLIST);
-  if (sug.kind === 'saved') return card('Su MyWhoosh oggi', 'bicycle', `<div class="strong" style="color:var(--accent-ink)">${ic('checkmark-circle')} Usa un allenamento già salvato</div><div class="headline">${esc(sug.name)}</div><div class="tiny">${sug.minutes} min · fino al ${Math.round(sug.peak * 100)}% FTP · in MyWhoosh: Allenamenti › I miei allenamenti</div>`);
-  const up = MWLIST.some(x => x.name === sug.name);
-  return card('Su MyWhoosh oggi', 'bicycle', `<div class="strong" style="color:#af52de">${ic('sparkles')} Allenamento creato su misura per oggi</div><div class="headline">${esc(sug.name)}</div>
-    <div class="tiny">${sug.minutes} min · fino al ${Math.round(sug.peak * 100)}% FTP · TSS ≈ ${C.tss(sug.steps)}</div>
-    ${up ? `<div class="strong" style="color:var(--accent-ink);font-size:14px">${ic('checkmark-circle')} Già su MyWhoosh: Allenamenti › I miei allenamenti</div>` : `<button class="btn" style="background:#af52de" data-act="mwupload">${ic('bicycle')}Carica ora su MyWhoosh</button>`}
-    ${MWSTATE ? `<div class="banner">${esc(MWSTATE)}</div>` : ''}`);
+  if (!acc || acc.expired) return btn('linkmw', acc ? 'Ricollega MyWhoosh per inviare' : 'Collega MyWhoosh per inviare');
+  if (!MWLIST) return MWSTATE ? err + btn('mwretry', 'Riprova con MyWhoosh') : btn('mwupload', 'Controllo MyWhoosh…', 'disabled');
+  const sug = MW.suggestion(w, steps, MWLIST), where = 'In MyWhoosh: Allenamenti › I miei allenamenti';
+  if (sug.kind === 'saved' || MWLIST.some(x => x.name === sug.name)) return done(`Già su MyWhoosh: ${sug.name}`, where) + err;
+  return btn('mwupload', MWBUSY ? 'Invio in corso…' : 'Invia programma a MyWhoosh', MWBUSY ? 'disabled' : '') + `<div class="tiny">Lo trovi come "${esc(sug.name)}" in Allenamenti › I miei allenamenti</div>` + err;
 }
+let MWBUSY = false;
 async function mwUpload() {
   const k = C.today(), dec = dayDecision(k), t = DATA.days.find(d => d.key === k), adj = C.adjustToday(dec, t, U.checkIns[k]);
-  const w = dec.workout; if (!w || w.sport === 'run') return;
+  const w = dec.workout; if (!w || w.sport === 'run' || MWBUSY || !MWLIST) return;
   const steps = adj ? adj.steps : w.steps, sug = MW.suggestion(w, steps, MWLIST || []);
-  toast('Carico su MyWhoosh…');
+  MWBUSY = true; route(); toast('Invio a MyWhoosh…');
   try {
     await MW.uploadToday(MW.account(DATA), sug, [w.why, ...(adj?.why || [])].filter(Boolean).join(' '), w.intensity, ftp(), MWLIST || []);
-    MWSTATE = ''; await new Promise(r => setTimeout(r, 1500)); await loadMyWhoosh(); toast('Caricato su MyWhoosh: Allenamenti › I miei allenamenti');
-  } catch (e) { MWSTATE = e.message; route(); toast('Caricamento non riuscito'); }
+    MWSTATE = ''; await new Promise(r => setTimeout(r, 1500)); MWBUSY = false; await loadMyWhoosh(); toast('Inviato a MyWhoosh: Allenamenti › I miei allenamenti');
+  } catch (e) { MWBUSY = false; MWSTATE = e.message; route(); toast('Invio non riuscito'); }
 }
 async function mwLibrary() {
   const acc = MW.account(DATA);
@@ -1222,6 +1226,7 @@ document.addEventListener('click', async e => {
   if (a === 'insights') return openInsights();
   if (a === 'slide') return goSlide(+t.dataset.i);
   if (a === 'mwupload') return mwUpload();
+  if (a === 'mwretry') { MWSTATE = ''; route(); return loadMyWhoosh(); }
   if (a === 'mwlib') return mwLibrary();
   if (a === 'nightprev') { sleepIdx++; return redrawSleep(); }
   if (a === 'nightnext') { sleepIdx = Math.max(0, sleepIdx - 1); return redrawSleep(); }
