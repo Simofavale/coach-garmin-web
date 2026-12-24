@@ -818,11 +818,29 @@ function interval() {
     : ST.period === 'two' ? C.addDays(k, -730) : (DATA.activities.map(a => a.key).sort()[0] || k);
   return [start, k];
 }
+/** Attività segnata "a piedi" ma troppo veloce per esserlo (tratto in bici o in auto): non conta nei km a piedi. */
+const tooFast = a => isFoot(a) && a.km > 0.3 && a.minutes > 0 && a.km / (a.minutes / 60) > (C.isRun(a) ? 22 : 10);
+const groupActs = (g, acts) => acts.filter(a => g.types.includes(a.type) && !(groupSteps(g) && tooFast(a)));
+/** Metri per passo tipici di Simone (mediana dei suoi giorni). */
+function stride() {
+  const r = DATA.days.filter(d => d.steps > 1000 && d.stepsDistance > 0).map(d => d.stepsDistance / d.steps).sort((a, b) => a - b);
+  return r.length ? Math.min(0.95, Math.max(0.55, r[r.length >> 1])) : 0.75;
+}
+/**
+ * Km del giorno fatti davvero a piedi. In alcuni giorni Garmin mette nella distanza giornaliera anche la bici
+ * (es. 93 km con 5.000 passi): se i metri per passo non tornano, si calcola dai passi.
+ */
+function stepsKmOf(d, rode, m) {
+  const km = (d.stepsDistance || 0) / 1000;
+  if (d.steps == null) return rode ? 0 : km;
+  const est = d.steps * m / 1000;
+  return km > est * (rode ? 1.05 : 1.4) ? est : km;
+}
 /** Km a piedi fuori dalle attività: passi del giorno meno camminate/corse registrate (come DailyFootKm). */
 function footDays(k0, k1) {
-  const out = {};
-  for (const d of DATA.days) if (d.key >= k0 && d.key <= k1) out[d.key] = { key: d.key, steps: (d.stepsDistance || 0) / 1000, act: 0 };
-  for (const a of DATA.activities) if (isFoot(a) && a.key >= k0 && a.key <= k1) { out[a.key] = out[a.key] || { key: a.key, steps: 0, act: 0 }; out[a.key].act += a.km || 0; }
+  const out = {}, m = stride(), rides = new Set(DATA.activities.filter(a => C.isRide(a) || tooFast(a)).map(a => a.key));
+  for (const d of DATA.days) if (d.key >= k0 && d.key <= k1) out[d.key] = { key: d.key, steps: stepsKmOf(d, rides.has(d.key), m), act: 0 };
+  for (const a of DATA.activities) if (isFoot(a) && !tooFast(a) && a.key >= k0 && a.key <= k1) { out[a.key] = out[a.key] || { key: a.key, steps: 0, act: 0 }; out[a.key].act += a.km || 0; }
   return Object.values(out).map(d => ({ ...d, extra: Math.max(0, d.steps - d.act), total: d.act + Math.max(0, d.steps - d.act) })).filter(d => d.total > 0.05).sort((a, b) => (a.key < b.key ? 1 : -1));
 }
 function totals(acts, stepsKm = 0) {
@@ -850,7 +868,7 @@ function viewActivities() {
   const gs = groups();
   const btn = (g, i) => {
     const extra = groupSteps(g) ? footDays(k0, k1).reduce((s, d) => s + d.extra, 0) : 0;
-    const t = totals(acts.filter(a => g.types.includes(a.type)), extra);
+    const t = totals(groupActs(g, acts), extra);
     return `<div class="gbtn" style="--gc:${g.color}" data-act="group" data-i="${i}"><button class="gedit" data-act="groupedit" data-i="${i}" aria-label="Modifica il pulsante">${ic('ellipsis-horizontal')}</button>
       <div class="gname">${ic(g.icon)}${esc(g.name)}</div><div class="gkm"><b class="mono">${kmf(t.km)}</b> km</div><div class="tiny">${t.n} attività · ${hmin(t.min)}</div><div class="tiny">+${Math.round(t.up).toLocaleString('it-IT')}&nbsp;m di dislivello</div></div>`;
   };
@@ -885,12 +903,12 @@ function records(acts) {
 }
 function openGroup(i) {
   const g = groups()[i], [k0, k1] = interval();
-  const acts = DATA.activities.filter(a => a.key >= k0 && a.key <= k1 && g.types.includes(a.type));
+  const acts = groupActs(g, DATA.activities.filter(a => a.key >= k0 && a.key <= k1));
   const days = groupSteps(g) ? footDays(k0, k1) : [];
   const t = totals(acts, days.reduce((s, d) => s + d.extra, 0));
   const counts = Object.entries(acts.reduce((m, a) => ((m[a.type] = (m[a.type] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]);
   const stat = (k, v) => `<div><div class="k">${k}</div><div class="v">${v}</div></div>`;
-  const rec = records(DATA.activities.filter(a => g.types.includes(a.type)));
+  const rec = records(groupActs(g, DATA.activities));
   sheet(g.name, `<div class="tiny" style="margin:0 4px">${C.pretty(k0, 'year')} – ${C.pretty(k1, 'year')} · <b>${acts.length} attività</b></div>
     ${counts.length ? `<div class="chips">${counts.map(([ty, n]) => `<span class="chip">${esc(ty)} ${n}</span>`).join('')}</div>` : ''}
     <section class="card"><div class="card-title">${ic('stats-chart')}Totali</div><div class="stats3" style="row-gap:12px">

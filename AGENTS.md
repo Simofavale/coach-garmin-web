@@ -19,5 +19,6 @@ Versione web (PWA) dell'app iPhone Coach Garmin (`../Coach Garmin`). Impostazion
 > Regole generali in `~/.studio-locale/AGENTS.md`, preferenze in `~/.studio-locale/progetti/MEMORIA.md`.
 
 - **Pagina Oggi (Simone, 24-12-2026)**: Prontezza in alto sotto "Garmin aggiornato"; poi 4 schede a scorrimento (dati, grafico del sonno, check sensazioni, nel pratico); poi Allenamento con scelta **Corsa/Rulli** (`U.sports[giorno]`, `pickedWorkout` in coach.js: stesso sforzo, corsa ≈ 70% dei minuti dei rulli, restano attivi semaforo e check-in). Un solo pulsante d'invio (`sendBox`): Corsa → orologio, Rulli → MyWhoosh.
+- **Km a piedi**: `totalDistance` del giorno di Garmin a volte comprende la bici; `stepsKmOf` controlla i metri per passo (mediana ≈ 0,79) e in quel caso usa i passi. Le "camminate" sopra 10 km/h (corse sopra 22) non contano a piedi.
 - Tutto gira su GitHub Actions (ubuntu), **senza Mac** (scelta di Simone 23-11-2026). Garmin a volte risponde 429 ai server cloud sul passaggio oauth-service: `fetchRetry` riprova dopo 5/15/30 s. Il runner sul Mac è stato provato e tolto.
 - MyWhoosh: il codice dura ~15 giorni e non ha rinnovo. **Scelta di Simone (23-11-2026): email e password MyWhoosh salvate cifrate** con TOKEN_KEY in `data/mywhoosh-login.enc.json`; `renewMyWhoosh()` rifà l'accesso quando mancano meno di 3 giorni. (Per Garmin invece solo il token.)
