@@ -358,7 +358,7 @@ function viewToday() {
     if (U.goal.extras?.[k] && !U.goal.extras[k].recorded) tr += `<div class="tiny strong" style="color:var(--accent-ink)">Allenamento in più: i prossimi giorni sono già ribilanciati</div><button class="btn danger" data-act="unextra">Annulla l'allenamento in più</button>`;
     else if (!w) tr += `<button class="btn soft" data-act="extra">${ic('add')}Voglio allenarmi lo stesso</button><div class="tiny">Creo una seduta su misura per come stai oggi e alleggerisco i prossimi giorni.</div>`;
   }
-  // 2. schede a scorrimento: dati, sonno, sensazioni, pratico
+  // 2. schede a scorrimento: dati, sonno, sonnellini, sensazioni, pratico
   if (adj && w && w.code !== 'PIANO') dec.practical[0] = `Su MyWhoosh segui i blocchi qui sotto: è ${w.code} su misura per oggi, più leggero del file salvato "${w.code} ${w.name}".`;
   const bbDet = t?.bbTime ? `dato CIRQA delle ${hhmm(t.bbTime)}` : t?.bbCharged != null ? `+${t.bbCharged} stanotte` : '';
   const ins = X.insights(t, days, DATA.activities);
@@ -375,7 +375,7 @@ function viewToday() {
   const sens = ci ? voce('Come ti senti', `${ci.feeling}/10`) + voce('Gambe pesanti', ci.heavyLegs ? 'sì' : 'no') + voce('Ginocchio', knee[ci.knee]) + voce('Sintomi o malessere', ci.symptoms ? 'sì' : 'no') + voce('Poco tempo', ci.lowTime ? 'sì' : 'no') + voce('Non ho voglia', ci.noWill ? 'sì' : 'no') + `<button class="btn soft" data-act="checkin">${ic('heart')}Modifica</button>`
     : `<div class="sub">Dimmi come stai: sensazioni, gambe, ginocchio e tempo. Serve a confermare o cambiare l'allenamento di oggi.</div><button class="btn orange" data-act="checkin">${ic('heart')}Fai il check-in</button>`;
   const pratico = dec.practical.map((p, i) => `<div class="bullet"><span class="chip" style="min-width:22px;text-align:center;align-self:flex-start">${i + 1}</span><span>${esc(p)}</span></div>`).join('');
-  const slides = [['Cosa dicono i tuoi dati', card('Cosa dicono i tuoi dati', 'sparkles', dati)], ['Sonno della notte', sleepCard()], ['Check sensazioni', card('Check sensazioni', 'heart', sens)], ['Oggi nel pratico', card('Oggi nel pratico', 'checkmark-circle', pratico)]].filter(x => x[1]);
+  const slides = [['Cosa dicono i tuoi dati', card('Cosa dicono i tuoi dati', 'sparkles', dati)], ['Sonno della notte', sleepCard()], ['Sonnellini', napCard()], ['Check sensazioni', card('Check sensazioni', 'heart', sens)], ['Oggi nel pratico', card('Oggi nel pratico', 'checkmark-circle', pratico)]].filter(x => x[1]);
   out.push(`<div class="slides" id="slides" tabindex="0" aria-label="Schede da scorrere">${slides.map(x => x[1]).join('')}</div>
     <div class="dots" id="dots">${slides.map((x, i) => `<button data-act="slide" data-i="${i}" aria-label="${x[0]}"></button>`).join('')}</div>`);
   // 3. allenamento
@@ -542,6 +542,24 @@ function openCheckIn() {
     for (const x of Object.keys(U.checkIns)) if (x < C.addDays(k, -60)) delete U.checkIns[x];
     saveU(); closeSheet(); route(); toast('Check-in salvato');
   };
+}
+/** Scheda "Sonnellini" di Oggi: quelli di oggi (modificabili) e i minuti degli ultimi 7 giorni. */
+function napCard() {
+  const k = C.today(), byKey = new Map(DATA.days.map(d => [d.key, d]));
+  const week = Array.from({ length: 7 }, (_, i) => { const key = C.addDays(k, i - 6), d = byKey.get(key); return { key, min: d?.napMin || 0, count: d?.napCount || 0 }; });
+  const oggi = week[6], naps = byKey.get(k)?.naps || [], tot = week.reduce((a, d) => a + d.min, 0), cnt = week.reduce((a, d) => a + d.count, 0);
+  const max = Math.max(30, ...week.map(d => d.min));
+  const bars = week.map(d => `<div class="nap-col" aria-label="${C.pretty(d.key)}: ${d.min ? durata(d.min) : 'nessun sonnellino'}"><span class="tiny mono">${d.min || ''}</span><i style="height:${d.min ? Math.max(4, Math.round(d.min / max * 64)) : 2}px${d.min ? '' : ';background:var(--line)'}"></i><span class="tiny">${d.key === k ? 'oggi' : C.toDate(d.key).toLocaleDateString('it-IT', { weekday: 'short' })}</span></div>`).join('');
+  const rows = naps.map(n => `<div class="row"><span class="grow mono">${hhmm(n.start)}–${hhmm(n.end)} · ${durata(Math.round((n.end - n.start) / 60e3))}</span><button class="chip" data-act="napedit" data-day="${k}" data-start="${n.start}" data-end="${n.end}">Modifica</button><button class="chip" style="color:var(--red)" data-act="napdel" data-day="${k}" data-start="${n.start}">Elimina</button></div>`).join('');
+  return card('Sonnellini', 'bed', `<div class="sleep-top nap-top">
+      <div><div class="k">Oggi</div><div class="v mono">${oggi.min ? durata(oggi.min) : '–'}</div></div>
+      <div><div class="k">Ultimi 7 giorni</div><div class="v mono">${tot ? durata(tot) : '–'}</div></div>
+      <div><div class="k">Quanti</div><div class="v mono">${cnt}</div></div>
+    </div>
+    <div class="nap-week">${bars}</div>
+    ${rows || `<div class="sub">${oggi.min ? `Oggi ${durata(oggi.min)} in tutto.` : 'Oggi nessun sonnellino.'}</div>`}
+    <button class="btn soft" data-act="napnew">${ic('add')}Aggiungi un sonnellino di oggi</button>
+    <button class="btn plain" data-act="naps">Vedi gli ultimi 7 giorni</button>`);
 }
 function openNaps() {
   const k = C.today();
