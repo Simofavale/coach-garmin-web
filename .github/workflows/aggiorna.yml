@@ -36,7 +36,7 @@ jobs:
       cancel-in-progress: false
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment2.outputs.page_url || steps.deployment3.outputs.page_url }}
     env:
       TZ: Europe/Rome
     steps:
@@ -101,7 +101,23 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+      # A volte GitHub non "vede" ancora il pacchetto appena caricato ("No artifacts named github-pages"):
+      # si riprova dopo 10 e poi 30 secondi, e il giro fallisce (con la mail) solo se non va nemmeno il terzo tentativo.
       - id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Attendi e riprova a pubblicare
+        if: ${{ steps.deployment.outcome == 'failure' }}
+        run: sleep 10
+      - id: deployment2
+        if: ${{ steps.deployment.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Attendi e riprova ancora
+        if: ${{ steps.deployment2.outcome == 'failure' }}
+        run: sleep 30
+      - id: deployment3
+        if: ${{ steps.deployment2.outcome == 'failure' }}
         uses: actions/deploy-pages@v4
 
   # Catena: aspetta ~13 minuti e fa partire il prossimo aggiornamento (anche se questo giro è fallito).
